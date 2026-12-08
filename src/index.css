@@ -537,6 +537,13 @@ body {
   border-top: 1px solid var(--border-hairline);
   display: flex;
   justify-content: flex-end;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.doctor-card-actions .btn-primary {
+  padding: 0.55rem 1.05rem;
+  font-size: 0.86rem;
 }
 
 /* Empty State */
