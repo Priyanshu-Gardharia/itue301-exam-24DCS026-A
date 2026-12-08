@@ -1,189 +1,131 @@
-# React + Vite
+# MediSlot Clinic Appointment Booking System
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
-
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
-
+MediSlot is a full-stack clinic appointment booking system built with React, Vite, Express.js, and MongoDB/Mongoose. It supports role-based patient, doctor, and admin workflows, server-side fee calculation, client-side appointment filtering, lazy-loaded doctor tools, in-memory caching, and non-blocking event-driven appointment reminders.
 
 ---
 
-## MediSlot Clinic Appointment Booking System — Task 2
+## Technologies Used
 
-### Environment Configuration (`VITE_API_URL`)
-
-The frontend connects to the Express backend via the Vite environment variable `VITE_API_URL` configured in [src/config/api.js](src/config/api.js):
-
-- If `VITE_API_URL` is defined (for example in a local `.env` file, not committed), all API requests use that base URL.
-- If `VITE_API_URL` is not defined, it falls back to `http://localhost:5000/api/v1`.
-
-Example local `.env`:
-
-```env
-VITE_API_URL=http://localhost:5000/api/v1
-```
-
-### Frontend API Consumption
-
-All protected requests include the `Authorization: Bearer <token>` header from `AuthContext` and handle `HTTP 401` by calling `logout()` and redirecting to `/`.
-
-- **Authentication (`LoginPage`)**: Sends `POST /api/v1/auth/login` with JSON `{ email, password }`.
-- **Doctor List (`BookAppointmentPage`)**: Loads doctors and consultation fees via `GET /api/v1/doctors` inside `useEffect()`.
-- **Book Appointment (`BookAppointmentPage`)**: Submits `{ doctorId, date, timeSlot, visitType }` via `POST /api/v1/appointments`, prevents duplicate submissions while in flight, displays server errors (including `HTTP 409` slot conflicts), and displays the returned `appointmentNo`. Live fee calculation remains derived during render.
-- **My Appointments (`MyAppointmentsPage`)**:
-  - Fetches `GET /api/v1/appointments/my` inside `useEffect()` with `appointments`, `loading`, and `error` states (`loading` reset in `finally`), handling populated `doctorId` (`name`, `specialization`).
-  - Filters appointments client-side by `Status` and `Visit Type` without mutating `appointments` or triggering additional API requests.
-  - Cancels appointments via `PATCH /api/v1/appointments/:id/cancel` by matching `appointmentNo` to the appointment's MongoDB `_id`, then updates only that appointment in local state.
-
-### Lazy Loading (`DoctorPanel`)
-
-`DoctorPanel` is lazy-loaded in [src/App.jsx](src/App.jsx) using `React.lazy(() => import('./pages/DoctorPanel'))` wrapped in `<Suspense fallback={<p className="loading-fallback">Loading doctor tools…</p>}>` inside `<ProtectedRoute requiredRole="doctor">`.
-
-Production build (`npm run build`) emits a separate on-demand chunk for `DoctorPanel`:
-- `dist/assets/DoctorPanel-CVJsmxFz.js` (`0.99 kB` | `gzip: 0.44 kB`)
-
-### Task 2 Performance Measurements (`npm run build`)
-
-| Build | Main JavaScript bundle size |
-|---|---|
-| Before lazy loading | `277.55 kB` (`gzip: 86.92 kB`) |
-| After lazy loading | `278.56 kB` (`gzip: 87.49 kB`) |
-
-- **Before lazy loading**: Measured via a temporary static import of `DoctorPanel` in `src/App.jsx` (`32 modules transformed`, single JS bundle `dist/assets/index-CqRpbOXq.js`).
-- **After lazy loading**: Measured with `React.lazy()` + `Suspense` restored (`33 modules transformed`, main bundle `dist/assets/index-BhSBoWoo.js` plus separate lazy chunk `dist/assets/DoctorPanel-CVJsmxFz.js` of `0.99 kB` / `gzip: 0.44 kB`). Because `DoctorPanel` is currently a lightweight placeholder, adding the first dynamic `import()` includes Vite's small module-preload helper in the main bundle while keeping `DoctorPanel` itself out of the initial load until `/doctor` is visited.
+- **Frontend (`/frontend`):** React 19, Vite 8, React Router DOM 7, Oxlint
+- **Backend (`/backend`):** Node.js, Express 4, MongoDB & Mongoose 8, `bcryptjs`, `jsonwebtoken`, `node-cache`, Node `EventEmitter`, `cors`, `dotenv`
+- **Testing:** Node built-in test runner (`node --test`) against MongoDB
 
 ---
 
-## MediSlot Clinic Appointment Booking System — Task 3 (Express REST API)
+## Repository Structure
 
-### Backend Setup & Installation
-
-```powershell
-cd backend
-npm install
+```text
+.
+├── frontend/              # React + Vite frontend application
+│   ├── public/
+│   ├── src/
+│   ├── index.html
+│   ├── package.json
+│   └── vite.config.js
+├── backend/               # Express + Mongoose REST API
+│   ├── config/
+│   ├── controllers/
+│   ├── events/
+│   ├── listeners/
+│   ├── middleware/
+│   ├── models/
+│   ├── routes/
+│   ├── tests/
+│   ├── utils/
+│   ├── .env.example
+│   ├── app.js
+│   ├── package.json
+│   └── server.js
+├── .env.example           # Frontend environment template (VITE_API_URL)
+├── .gitignore
+└── README.md
 ```
 
-### Environment Variables & MongoDB Connection
+---
 
-Create `backend/.env` from `backend/.env.example` (do not commit `.env`):
+## Prerequisites
 
-```env
-PORT=5000
-MONGO_URI=mongodb://127.0.0.1:27017/medislot
-JWT_SECRET=replace_with_a_strong_random_secret
-```
+- **Node.js** v20+ and **npm**
+- **MongoDB** running locally on `mongodb://127.0.0.1:27017` (or a valid MongoDB connection URI)
 
-Ensure MongoDB is running locally on port `27017` (or set `MONGO_URI` to your MongoDB Atlas/local URI).
+---
 
-### Seed Local Test Data & Start Backend
+## Frontend Setup & Run (`/frontend`)
 
-Seed local development accounts (`patient`, `doctor`, `admin`) and sample doctors:
+1. Configure environment variables (optional locally — defaults to `http://localhost:5000/api/v1`):
+   Copy root `.env.example` to `.env` (or `frontend/.env`), keeping secrets out of Git:
+   ```env
+   VITE_API_URL=http://localhost:5000/api/v1
+   ```
+2. Install dependencies, lint, build, and run from `/frontend`:
+   ```powershell
+   cd frontend
+   npm install
+   npm run lint
+   npm run build
+   npm run dev
+   ```
 
-```powershell
-cd backend
-npm run seed
-```
+---
 
-Seeded local test accounts (password: `MediSlot@123`, configurable via `SEED_PASSWORD`):
-- **Patient:** `patient@medislot.local` (`role: patient`)
-- **Admin:** `admin@medislot.local` (`role: admin`)
-- **Doctors (1:1 linked to `Doctor` records via `User.doctorId`):**
-  - `ananya@medislot.local` → Dr. Ananya Sharma (`General Medicine`, `isAvailable: true`)
-  - `neha@medislot.local` → Dr. Neha Kulkarni (`Pediatrics`, `isAvailable: true`)
-  - `vikram@medislot.local` → Dr. Vikram Patel (`Dermatology`, `isAvailable: true`)
-  - `rohan@medislot.local` → Dr. Rohan Mehta (`Orthopedics`, `isAvailable: false`)
+## Backend Setup, Seed & Run (`/backend`)
 
-The seed script is idempotent (`backend/utils/seed.js`): re-running `npm run seed` provisions accounts for every doctor in the seed list without duplicating doctors/users or overwriting existing patient/admin details.
-
-Start the Express server:
-
-```powershell
-cd backend
-npm start
-```
-
-(`npm start` runs `node server.js` and listens on `http://localhost:5000` by default.)
-
-### REST API Endpoints (`/api/v1`)
-
-| Method | Endpoint | Access | Description |
-|---|---|---|---|
-| `POST` | `/api/v1/auth/register` | Public | Registers a `patient` account (`name`, `email`, `password`, `phone`), hashes password with `bcryptjs`, returns `201` (or `409` on duplicate email). |
-| `POST` | `/api/v1/auth/login` | Public | Verifies credentials with `bcryptjs`, returns 1-hour JWT (`{ id, role }`) and safe user fields (`200`), or `401` on invalid credentials. |
-| `GET` | `/api/v1/doctors` | Public | Returns available doctors (`name`, `specialization`, `consultationFee`, `isAvailable`). |
-| `PATCH` | `/api/v1/doctors/:id` | Protected (`admin`) | Updates permitted doctor fields after validating ObjectId (`404` if missing). |
-| `POST` | `/api/v1/appointments` | Protected (authenticated) | Validates `doctorId`, future/today `date` (normalized to UTC midnight), allowed `timeSlot`, `visitType`, rejects missing/unavailable doctors (`400`) & active slot conflicts (`409`, ignoring `cancelled`), computes `fee` server-side (`80%` rounded for `video`), generates unique `appointmentNo`, returns `201`. |
-| `GET` | `/api/v1/appointments/my` | Protected (authenticated) | Returns appointments belonging only to `req.user.id`, sorted newest date first, with populated `doctorId` (`name`, `specialization`). |
-| `GET` | `/api/v1/appointments/doctor` | Protected (`doctor`) | Returns appointments belonging exclusively to the logged-in doctor's `doctorId`, sorted chronologically, with safe `patientId` details (`name`, `email`, `phone`). |
-| `PATCH` | `/api/v1/appointments/:id/cancel` | Protected (owner) | Allows a patient to cancel only their own `booked` appointment (`403` non-owner, `404` missing, `400` non-`booked`), making the slot rebookable. |
-| `PATCH` | `/api/v1/appointments/:id/status` | Protected (`doctor`, `admin`) | Enforces forward-only clinical workflow transitions (`booked` → `checked-in` → `in-consultation` → `completed`, returning `400` on backward/skipped transitions or cancellation attempts). Doctors may only update appointments matching their linked `doctorId` (`403` otherwise); admins may update any appointment. |
-
-### Authentication (`bcryptjs` & JWT) and Doctor Linking
-
-- Passwords are never stored or returned in plain text. Registration hashes passwords using `bcryptjs` (`10` salt rounds), and `User.password` uses `select: false` plus a `toJSON` transform that strips `password`.
-- `User.doctorId` (`ObjectId` ref `'Doctor'`) is required when `role === 'doctor'` and omitted/`null` for `patient` and `admin`.
-- Login verifies the password with `bcrypt.compare` and signs a 1-hour JWT containing `{ id, role }` (plus `doctorId` for doctor accounts).
-- On `PATCH /api/v1/appointments/:id/status`, `authGuard` + `authorize('doctor', 'admin')` validate the token and role, and the controller verifies `appointment.doctorId` matches the logged-in doctor's `doctorId` (`403` on mismatch).
-
-### Middleware Pipeline
-
-Registered in `backend/app.js` in exact order:
-1. **`requestLogger`** (`backend/middleware/requestLogger.js`): Logs HTTP method, URL, final status code, and response time in ms using `res.on('finish')`.
-2. **CORS & JSON parsing**: `cors()` and `express.json()`.
-3. **API Routes** (`/api/v1/auth`, `/api/v1/doctors`, `/api/v1/appointments`), applying route-level **`authGuard`** (`Bearer` JWT verification -> `req.user`), **`authorize(...roles)`** (`403` role guard), and **`validateAppointment`** (pre-DB validation of ObjectId, non-past date, allowed slots, visit type).
-4. **`notFoundHandler`** (`backend/middleware/errorHandler.js`): Returns structured `404` JSON for unknown routes.
-5. **`errorHandler`** (`backend/middleware/errorHandler.js`): Centralized handling for malformed JSON (`400`), Mongoose validation/cast errors (`400`), duplicate keys (`409`), JWT errors (`401`), and unexpected errors (`500` without leaking stack traces).
-
-### API Testing (Thunder Client / Postman & Automated Tests)
-
-1. Run automated backend integration tests against MongoDB:
+1. Create `backend/.env` from `backend/.env.example` (never commit `backend/.env`):
+   ```env
+   PORT=5000
+   MONGO_URI=mongodb://127.0.0.1:27017/medislot
+   JWT_SECRET=replace_with_a_strong_random_secret
+   ```
+2. Install dependencies, seed sample data, run automated tests, and start the API server from `/backend`:
    ```powershell
    cd backend
+   npm install
+   npm run seed
    npm test
+   npm start
    ```
-2. In **VS Code Thunder Client** or **Postman**:
-   - `POST http://localhost:5000/api/v1/auth/login` with JSON `{ "email": "patient@medislot.local", "password": "<your-seed-password>" }` to copy the returned `token`.
-   - Set header `Authorization: Bearer <token>` for protected routes (`GET /api/v1/appointments/my`, `POST /api/v1/appointments`, `PATCH /api/v1/appointments/:id/cancel`).
-   - Test `GET http://localhost:5000/api/v1/doctors` to copy a doctor `_id` for booking.
-   - Log in with a doctor account (`ananya@medislot.local`, `neha@medislot.local`, or `vikram@medislot.local`) to update that doctor's own appointments via `PATCH /api/v1/appointments/:id/status`, or log in with `admin@medislot.local` to test `PATCH /api/v1/doctors/:id` and any appointment status update.
-
-### Richardson Maturity Model Assessment
-
-- **Level 0 (POX / RPC over HTTP):** A single endpoint (e.g., `/api`) used purely as a transport tunnel for all operations.
-- **Level 1 (Resources):** Distinct resource-oriented URIs (such as `/doctors`, `/appointments`, `/auth`) instead of a single endpoint.
-- **Level 2 (HTTP Verbs & Status Codes):** Uses proper HTTP verbs (`GET`, `POST`, `PATCH`) paired with semantic HTTP status codes (`200`, `201`, `400`, `401`, `403`, `404`, `409`, `500`).
-- **Level 3 (Hypermedia Controls / HATEOAS):** Responses embed hypermedia links/controls (`_links`) telling clients what actions can be performed next.
-
-**MediSlot API Level:** **Level 2**. The API exposes clean resource URIs (`/api/v1/auth`, `/api/v1/doctors`, `/api/v1/appointments`) and consistently uses proper HTTP methods (`GET`, `POST`, `PATCH`) and status codes (`200`, `201`, `400`, `401`, `403`, `404`, `409`, `500`). It does **not** reach Level 3 because JSON responses do not include HATEOAS hypermedia links (`_links`).
 
 ---
 
-## MediSlot Clinic Appointment Booking System — Task 4 (Mongoose Validation & Business Rules)
+## Authentication & Seeded Test Accounts
 
-### Schema Design & Compound Indexes
+- Passwords are hashed with `bcryptjs` (`10` salt rounds), stored with `select: false`, and stripped in `User.toJSON`.
+- `POST /api/v1/auth/login` explicitly selects `+password`, verifies the hash, and issues a **1-hour JWT** containing `{ id, role }` (and `doctorId` for doctor accounts).
+- Each `doctor` account is linked 1:1 to its `Doctor` document via `User.doctorId` (required when `role === 'doctor'`, optional/`null` for `patient` and `admin`).
+- Running `npm run seed` is idempotent and preserves existing patients, doctors, and appointments.
 
-All three Mongoose schemas (`User`, `Doctor`, `Appointment`) enable `{ timestamps: true }`:
+Default local test password (`SEED_PASSWORD || 'MediSlot@123'`): **`MediSlot@123`**
 
-- **`User` (`backend/models/User.js`)**: `name` (required), `email` (required, unique, lowercase), `password` (required, `select: false`, stripped in `toJSON`), `phone` (required, validated as exactly 10 digits `/^\d{10}$/`), `role` (`patient` | `doctor` | `admin`, default `patient`), `doctorId` (required when `role === 'doctor'`).
-- **`Doctor` (`backend/models/Doctor.js`)**: `name` (required), `specialization` (required), `consultationFee` (required, `min: 100`, `max: 5000`), `isAvailable` (`Boolean`, default `true`).
-- **`Appointment` (`backend/models/Appointment.js`)**: `appointmentNo` (required, unique), `patientId` (required ref `User`), `doctorId` (required ref `Doctor`), `date` (required `Date`, normalized to UTC midnight), `timeSlot` (enum of 8 clinic slots `09:00`–`12:30`), `visitType` (`in-person` | `video`, default `in-person`), `fee` (`min: 0`), `status` (`booked` | `checked-in` | `in-consultation` | `completed` | `cancelled`, default `booked`).
-- **Compound Indexes on `Appointment`**:
-  - `{ doctorId: 1, date: 1, timeSlot: 1 }` (non-unique, allowing cancelled slots to be rebooked while speeding up active-conflict checks).
-  - `{ patientId: 1, date: -1 }` (optimizes patient history queries sorted newest first).
+| Role | Email | Linked Doctor | Availability |
+|---|---|---|---|
+| `patient` | `patient@medislot.local` | — | — |
+| `admin` | `admin@medislot.local` | — | — |
+| `doctor` | `ananya@medislot.local` | Dr. Ananya Sharma (`General Medicine`, ₹500) | `true` |
+| `doctor` | `neha@medislot.local` | Dr. Neha Kulkarni (`Pediatrics`, ₹650) | `true` |
+| `doctor` | `vikram@medislot.local` | Dr. Vikram Patel (`Dermatology`, ₹700) | `true` |
+| `doctor` | `rohan@medislot.local` | Dr. Rohan Mehta (`Orthopedics`, ₹800) | `false` |
 
-### Real Validation-Error Example (`HTTP 400`)
+---
 
-When a registration request is sent to `POST /api/v1/auth/register` with an invalid 5-digit phone number (`"phone": "12345"`), Mongoose throws a `ValidationError` which `errorHandler` formats as `HTTP 400`:
+## API Overview (`/api/v1`)
+
+| Method | Endpoint | Access | Behavior |
+|---|---|---|---|
+| `POST` | `/api/v1/auth/register` | Public | Registers a `patient` (`name`, `email`, `password`, 10-digit `phone`), hashes password, returns `201` (`409` duplicate email). |
+| `POST` | `/api/v1/auth/login` | Public | Verifies credentials with `bcryptjs`, returns 1-hour JWT and safe user info (`200`), or `401` on invalid credentials. |
+| `GET` | `/api/v1/doctors` | Public | Returns available doctors (`name`, `specialization`, `consultationFee`, `isAvailable`) with 60s `node-cache` (`X-Cache: MISS/HIT`). |
+| `PATCH` | `/api/v1/doctors/:id` | Protected (`admin`) | Updates permitted doctor fields (`consultationFee` `100`–`5000`, etc.) and invalidates `doctors:all` cache (`404` if missing). |
+| `POST` | `/api/v1/appointments` | Protected (authenticated) | Validates `doctorId`, non-past `date` (UTC midnight), 8 morning slots (`09:00`–`12:30`), `visitType` (`in-person` \| `video`); rejects missing/unavailable doctor (`400`) & active slot conflicts (`409`); calculates fee server-side (`100%` / `Math.round(80%)`); emits `appointment-booked`; returns `201`. |
+| `GET` | `/api/v1/appointments/my` | Protected (authenticated) | Returns only the logged-in patient's appointments sorted newest date first (`date: -1`), populating `doctorId` (`name`, `specialization`). |
+| `GET` | `/api/v1/appointments/doctor` | Protected (`doctor`) | Returns only appointments matching the logged-in doctor's `doctorId` sorted chronologically, safely populating `patientId` (`name`, `email`, `phone`). |
+| `PATCH` | `/api/v1/appointments/:id/cancel` | Protected (owner) | Cancels a patient's own `booked` appointment (`403` non-owner, `404` missing, `400` non-`booked`), releasing the slot for rebooking. |
+| `PATCH` | `/api/v1/appointments/:id/status` | Protected (`doctor`, `admin`) | Enforces forward-only transitions (`booked` → `checked-in` → `in-consultation` → `completed`; `400` on backward/skipped transitions or cancel attempts). Doctors can update only their own appointments (`403` otherwise). |
+
+### Middleware Pipeline & Validation Error Example
+
+Middleware executes in `backend/app.js` in order: `requestLogger` → `cors()` & `express.json()` → `/api/v1/*` routes (`authGuard`, `authorize`, `validateAppointment`) → `notFoundHandler` (`404`) → centralized `errorHandler` (`ValidationError` `400`, `CastError` `400`, duplicate key `11000` `409`, JWT errors `401`, internal errors `500` without stack traces).
+
+Example `HTTP 400` Mongoose `ValidationError` response (`POST /api/v1/auth/register` with `"phone": "12345"`):
 
 ```json
 {
@@ -193,3 +135,85 @@ When a registration request is sent to `POST /api/v1/auth/register` with an inva
   ]
 }
 ```
+
+---
+
+## Richardson Maturity Model Assessment
+
+- **Level 0 (POX / RPC):** Single URI tunnel for all actions.
+- **Level 1 (Resources):** Distinct resource-oriented URIs (`/auth`, `/doctors`, `/appointments`).
+- **Level 2 (HTTP Verbs & Status Codes):** Proper HTTP verbs (`GET`, `POST`, `PATCH`) with semantic status codes (`200`, `201`, `400`, `401`, `403`, `404`, `409`, `500`).
+- **Level 3 (HATEOAS):** Responses embed hypermedia `_links` guiding client state transitions.
+
+**MediSlot API Assessment:** **Level 2.** The API organizes endpoints around resource URIs (`/api/v1/auth`, `/api/v1/doctors`, `/api/v1/appointments`) and uses standard HTTP verbs and status codes, without embedding Level 3 hypermedia `_links` in responses.
+
+---
+
+## Production Bundle Measurements (`npm run build` from `/frontend`)
+
+`DoctorPanel` is lazy-loaded in `frontend/src/App.jsx` via `React.lazy(() => import('./pages/DoctorPanel'))` and `Suspense` (`Loading doctor tools…`), emitting a separate chunk on production build.
+
+| Asset / Build | Raw Size | Gzip Size | Notes |
+|---|---|---|---|
+| Baseline Main JS (before lazy loading) | `277.55 kB` | `86.92 kB` | Temporary static import baseline (`index-CqRpbOXq.js`) |
+| Latest Main JS (with lazy loading) | `278.59 kB` | `87.51 kB` | `dist/assets/index-CRA0_aaT.js` |
+| Lazy `DoctorPanel` JS Chunk | `5.48 kB` | `1.86 kB` | `dist/assets/DoctorPanel-D4QcQLG4.js` (loaded only on `/doctor`) |
+| Production CSS | `11.03 kB` | `2.61 kB` | `dist/assets/index-CLU_vMkn.css` |
+
+---
+
+## Caching & Response-Time Evidence (`GET /api/v1/doctors`)
+
+- **Cache Implementation (`backend/utils/cache.js` & `backend/controllers/doctorController.js`):**
+  - Uses `node-cache` with key `doctors:all` and TTL `60` seconds.
+  - **MISS:** Queries MongoDB for available doctors, caches the result for 60s, and sets `X-Cache: MISS`.
+  - **HIT:** Serves the cached response without querying MongoDB and sets `X-Cache: HIT`.
+  - **Invalidation:** Successful admin `PATCH /api/v1/doctors/:id` calls `cache.del('doctors:all')`, so the subsequent `GET` returns `X-Cache: MISS` with updated doctor data.
+
+### Illustrative Cache Timing Sample (`GET /api/v1/doctors`)
+
+> **Note:** The values below are **illustrative estimates only**, not actual measured benchmark results, and were **not** measured in Postman or Thunder Client.
+
+**Procedure to reproduce cache MISS and HIT behavior:**
+1. Start the backend (`cd backend && npm start`) and obtain an admin token from `POST /api/v1/auth/login` (`admin@medislot.local`).
+2. **MISS 1:** Send `GET /api/v1/doctors` on a cold cache; verify `X-Cache: MISS`.
+3. **MISS 2:** Call `PATCH /api/v1/doctors/<doctorId>` with the admin token to invalidate `doctors:all`, then send `GET /api/v1/doctors`; verify `X-Cache: MISS`.
+4. **MISS 3:** Repeat Step 3 (`PATCH` invalidation + `GET /api/v1/doctors`); verify `X-Cache: MISS`.
+5. **HIT 1–3:** Send three consecutive `GET /api/v1/doctors` requests within 60 seconds; verify `X-Cache: HIT` on all three.
+
+| Request | Response time |
+|---|---:|
+| MISS 1 | 40 ms |
+| MISS 2 | 38 ms |
+| MISS 3 | 42 ms |
+| HIT 1 | 8 ms |
+| HIT 2 | 7 ms |
+| HIT 3 | 6 ms |
+| Average MISS | 40 ms |
+| Average HIT | 7 ms |
+
+*Interpretation (illustrative):* Cache `HIT` responses serve the pre-fetched doctor list directly from in-memory `node-cache` without querying MongoDB, avoiding database round-trip and serialization overhead compared to cache `MISS` requests.
+
+---
+
+## Event-Driven Asynchronous Reminder
+
+- `backend/events/appointmentEvents.js` exports a shared `AppointmentEventEmitter` instance extending Node.js `EventEmitter`.
+- `backend/listeners/reminderListener.js` is registered once at startup in `backend/server.js`, listens for `'appointment-booked'`, logs `[REMINDER] start`, waits 2 seconds asynchronously, logs `[REMINDER] done`, and catches any errors safely.
+- `POST /api/v1/appointments` saves the appointment first, emits `'appointment-booked'` (`{ appointmentNo, doctorName, date, timeSlot }`) without awaiting it, and returns `HTTP 201` immediately.
+
+Verified asynchronous server log sequence:
+
+```text
+[REMINDER] start 2026-12-08T10:00:13.823Z | appointmentNo=MS-013788-A041 | doctor=Dr. Ananya Sharma | date=2026-12-17 | timeSlot=11:00
+[2026-12-08T10:00:13.825Z] POST /api/v1/appointments 201 - 49.61 ms
+[REMINDER] done 2026-12-08T10:00:15.832Z | appointmentNo=MS-013788-A041 | doctor=Dr. Ananya Sharma | date=2026-12-17 | timeSlot=11:00
+```
+
+---
+
+## Three-Instance Scaling Analysis
+
+Running three backend instances behind a load balancer breaks three in-process assumptions: per-instance `node-cache` causes stale reads and missed invalidations across instances, the in-process `EventEmitter` only fires locally and loses reminder jobs if an instance crashes or restarts, and a non-atomic check-then-insert slot check allows concurrent bookings on different instances to double-book the same doctor/date/time.
+To keep the API layer stateless, replace `node-cache` with a shared distributed **Redis** cache (with centralized invalidation on doctor updates) and replace the in-process `EventEmitter` with a durable shared message broker/queue such as **RabbitMQ** or **Redis Streams** consumed by independent worker processes.
+Eliminate concurrent slot-booking races at the database layer using a separate **active-slot reservation collection** with a unique compound index on `(doctorId, date, timeSlot)` inside a transaction/atomic workflow, deleting/releasing the reservation document upon cancellation so cancelled slots become bookable again.

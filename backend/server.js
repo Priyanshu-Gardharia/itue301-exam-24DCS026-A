@@ -1,6 +1,7 @@
 const dotenv = require('dotenv');
 const app = require('./app');
 const connectDB = require('./config/db');
+require('./listeners/reminderListener');
 
 dotenv.config();
 

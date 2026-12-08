@@ -1,15 +1,38 @@
 const mongoose = require('mongoose');
 const Doctor = require('../models/Doctor');
+const {
+  cache,
+  DOCTORS_CACHE_KEY,
+  DOCTORS_CACHE_TTL_SECONDS,
+} = require('../utils/cache');
 
 /**
- * Returns available doctors with safe public booking fields.
+ * Returns available doctors with safe public booking fields and 60s in-memory caching.
  */
 async function getDoctors(_req, res, next) {
   try {
+    try {
+      const cachedDoctors = cache.get(DOCTORS_CACHE_KEY);
+      if (cachedDoctors !== undefined) {
+        res.set('X-Cache', 'HIT');
+        return res.status(200).json({ doctors: cachedDoctors });
+      }
+    } catch (cacheReadErr) {
+      console.error('Cache read failed:', cacheReadErr.message);
+    }
+
     const doctors = await Doctor.find({ isAvailable: true })
       .select('name specialization consultationFee isAvailable')
-      .sort({ name: 1 });
+      .sort({ name: 1 })
+      .lean();
 
+    try {
+      cache.set(DOCTORS_CACHE_KEY, doctors, DOCTORS_CACHE_TTL_SECONDS);
+    } catch (cacheWriteErr) {
+      console.error('Cache write failed:', cacheWriteErr.message);
+    }
+
+    res.set('X-Cache', 'MISS');
     return res.status(200).json({ doctors });
   } catch (err) {
     return next(err);
@@ -17,7 +40,7 @@ async function getDoctors(_req, res, next) {
 }
 
 /**
- * Updates permitted doctor fields (admin only).
+ * Updates permitted doctor fields (admin only) and invalidates the doctors cache.
  */
 async function updateDoctor(req, res, next) {
   try {
@@ -62,6 +85,12 @@ async function updateDoctor(req, res, next) {
       return res.status(404).json({
         message: 'Doctor not found.',
       });
+    }
+
+    try {
+      cache.del(DOCTORS_CACHE_KEY);
+    } catch (cacheDeleteErr) {
+      console.error('Cache invalidation failed:', cacheDeleteErr.message);
     }
 
     return res.status(200).json({

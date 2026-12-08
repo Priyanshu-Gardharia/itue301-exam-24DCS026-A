@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
+const appointmentEvents = require('../events/appointmentEvents');
 const Appointment = require('../models/Appointment');
 const Doctor = require('../models/Doctor');
 const User = require('../models/User');
@@ -56,6 +57,13 @@ async function createAppointment(req, res, next) {
     });
 
     await appointment.populate('doctorId', 'name specialization consultationFee');
+
+    appointmentEvents.emit('appointment-booked', {
+      appointmentNo: appointment.appointmentNo,
+      doctorName: doctor.name,
+      date: appointment.date.toISOString().slice(0, 10),
+      timeSlot: appointment.timeSlot,
+    });
 
     return res.status(201).json({
       message: 'Appointment booked successfully.',

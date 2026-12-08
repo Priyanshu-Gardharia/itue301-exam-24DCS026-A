@@ -9,9 +9,20 @@ process.env.NODE_ENV = 'test';
 
 const app = require('../app');
 const connectDB = require('../config/db');
+const EventEmitter = require('node:events');
 const Appointment = require('../models/Appointment');
 const Doctor = require('../models/Doctor');
 const User = require('../models/User');
+const appointmentEvents = require('../events/appointmentEvents');
+const {
+  handleAppointmentBooked,
+  REMINDER_DELAY_MS,
+} = require('../listeners/reminderListener');
+const {
+  cache,
+  DOCTORS_CACHE_KEY,
+  DOCTORS_CACHE_TTL_SECONDS,
+} = require('../utils/cache');
 const { seedDatabase } = require('../utils/seed');
 
 const TEST_MONGO_URI =
@@ -50,7 +61,7 @@ async function apiRequest(path, options = {}) {
   } catch {
     body = text;
   }
-  return { status: response.status, body };
+  return { status: response.status, headers: response.headers, body };
 }
 
 before(async () => {
@@ -1001,4 +1012,159 @@ test('15. Task 4 schema validation, compound indexes, rebooking cancelled slots,
   );
   assert.ok(hasSlotIndex, 'Non-unique { doctorId: 1, date: 1, timeSlot: 1 } index exists');
   assert.ok(hasPatientSortIndex, '{ patientId: 1, date: -1 } index exists');
+});
+
+
+test('16. GET /doctors caches with 60s TTL, returns X-Cache MISS/HIT without extra DB queries, invalidates on PATCH, and handles cache errors', async () => {
+  assert.equal(DOCTORS_CACHE_KEY, 'doctors:all');
+  assert.equal(DOCTORS_CACHE_TTL_SECONDS, 60);
+
+  cache.del(DOCTORS_CACHE_KEY);
+
+  // 1st GET -> MISS
+  const missRes = await apiRequest('/doctors');
+  assert.equal(missRes.status, 200);
+  assert.equal(missRes.headers.get('x-cache'), 'MISS');
+  assert.ok(Array.isArray(missRes.body.doctors));
+
+  const ttlTimestamp = cache.getTtl(DOCTORS_CACHE_KEY);
+  assert.ok(ttlTimestamp, 'Cache entry has TTL timestamp');
+  const remainingSeconds = (ttlTimestamp - Date.now()) / 1000;
+  assert.ok(remainingSeconds > 50 && remainingSeconds <= 61, 'TTL is 60 seconds');
+
+  // 2nd GET -> HIT without calling Doctor.find
+  const originalFind = Doctor.find;
+  let dbQueryCount = 0;
+  Doctor.find = (...args) => {
+    dbQueryCount += 1;
+    return originalFind.apply(Doctor, args);
+  };
+
+  try {
+    const hitRes = await apiRequest('/doctors');
+    assert.equal(hitRes.status, 200);
+    assert.equal(hitRes.headers.get('x-cache'), 'HIT');
+    assert.equal(dbQueryCount, 0, 'Cache HIT must not query MongoDB');
+    assert.deepEqual(hitRes.body.doctors, missRes.body.doctors);
+  } finally {
+    Doctor.find = originalFind;
+  }
+
+  // PATCH /doctors/:id invalidates cache and next GET returns MISS with updated fee
+  const updatedFee = 625;
+  const patchRes = await apiRequest(`/doctors/${availableDoctor._id}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify({ consultationFee: updatedFee }),
+  });
+  assert.equal(patchRes.status, 200);
+  assert.equal(cache.get(DOCTORS_CACHE_KEY), undefined, 'Cache invalidated on PATCH');
+
+  const afterPatchGet = await apiRequest('/doctors');
+  assert.equal(afterPatchGet.status, 200);
+  assert.equal(afterPatchGet.headers.get('x-cache'), 'MISS');
+  const updatedDoc = afterPatchGet.body.doctors.find(
+    (d) => String(d._id) === String(availableDoctor._id)
+  );
+  assert.equal(updatedDoc.consultationFee, updatedFee);
+
+  // Cache errors never break GET /doctors
+  const originalCacheGet = cache.get.bind(cache);
+  cache.get = () => {
+    throw new Error('Simulated cache read failure');
+  };
+  try {
+    const fallbackRes = await apiRequest('/doctors');
+    assert.equal(fallbackRes.status, 200);
+    assert.equal(fallbackRes.headers.get('x-cache'), 'MISS');
+  } finally {
+    cache.get = originalCacheGet;
+  }
+});
+
+test('17. EventEmitter emits appointment-booked only after save, responds without waiting 2s, and catches listener errors', async () => {
+  assert.ok(appointmentEvents instanceof EventEmitter);
+  assert.equal(REMINDER_DELAY_MS, 2000);
+  assert.equal(appointmentEvents.listenerCount('appointment-booked'), 1);
+
+  // Requiring reminderListener again must not register duplicate listeners
+  delete require.cache[require.resolve('../listeners/reminderListener')];
+  require('../listeners/reminderListener');
+  assert.equal(appointmentEvents.listenerCount('appointment-booked'), 1);
+
+  const emittedPayloads = [];
+  const spyListener = (payload) => {
+    emittedPayloads.push(payload);
+  };
+  appointmentEvents.on('appointment-booked', spyListener);
+
+  try {
+    // Failed booking (past date) must NOT emit event
+    const failedRes = await apiRequest('/appointments', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${patientToken}`,
+      },
+      body: JSON.stringify({
+        doctorId: availableDoctor._id.toString(),
+        date: getPastDateString(1),
+        timeSlot: '09:00',
+        visitType: 'in-person',
+      }),
+    });
+    assert.equal(failedRes.status, 400);
+    assert.equal(emittedPayloads.length, 0);
+
+    // Valid booking emits event with all 4 details and returns 201 well under 2000ms
+    const bookingDate = getFutureDateString(14);
+    const startMs = Date.now();
+    const bookRes = await apiRequest('/appointments', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${patientToken}`,
+      },
+      body: JSON.stringify({
+        doctorId: availableDoctor._id.toString(),
+        date: bookingDate,
+        timeSlot: '12:00',
+        visitType: 'video',
+      }),
+    });
+    const elapsedMs = Date.now() - startMs;
+
+    assert.equal(bookRes.status, 201);
+    assert.ok(
+      elapsedMs < 1500,
+      `API must respond immediately without waiting 2s (took ${elapsedMs}ms)`
+    );
+    assert.equal(emittedPayloads.length, 1);
+    assert.deepEqual(emittedPayloads[0], {
+      appointmentNo: bookRes.body.appointmentNo,
+      doctorName: availableDoctor.name,
+      date: bookingDate,
+      timeSlot: '12:00',
+    });
+  } finally {
+    appointmentEvents.removeListener('appointment-booked', spyListener);
+  }
+
+  // Listener catches async errors cleanly without throwing an unhandled rejection
+  await assert.doesNotReject(() =>
+    handleAppointmentBooked(
+      {
+        appointmentNo: 'MS-ERR-TEST',
+        doctorName: 'Dr. Error Test',
+        date: '2026-12-20',
+        timeSlot: '09:00',
+      },
+      async () => {
+        throw new Error('Simulated SMS gateway failure');
+      }
+    )
+  );
 });
