@@ -43,7 +43,7 @@ function App() {
                   <ProtectedRoute requiredRole="doctor">
                     <Suspense
                       fallback={
-                        <p className="loading-fallback">Loading Doctor Panel...</p>
+                        <p className="loading-fallback">Loading doctor tools…</p>
                       }
                     >
                       <DoctorPanel />

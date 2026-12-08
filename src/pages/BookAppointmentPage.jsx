@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { buildApiUrl } from '../config/api';
 import { useAuth } from '../context/AuthContext';
 
 const ALLOWED_TIME_SLOTS = [
@@ -13,10 +15,11 @@ const ALLOWED_TIME_SLOTS = [
 ];
 
 /**
- * Controlled appointment booking form with render-derived live payable fee calculation.
+ * Controlled appointment booking form with API submission and render-derived live fee.
  */
 function BookAppointmentPage() {
-  const { token } = useAuth();
+  const { token, logout } = useAuth();
+  const navigate = useNavigate();
 
   const [doctors, setDoctors] = useState([]);
   const [loadingDoctors, setLoadingDoctors] = useState(true);
@@ -26,7 +29,10 @@ function BookAppointmentPage() {
   const [date, setDate] = useState('');
   const [timeSlot, setTimeSlot] = useState(ALLOWED_TIME_SLOTS[0]);
   const [visitType, setVisitType] = useState('in-person');
-  const [submitMessage, setSubmitMessage] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [bookedAppointmentNo, setBookedAppointmentNo] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -41,15 +47,21 @@ function BookAppointmentPage() {
           headers.Authorization = `Bearer ${token}`;
         }
 
-        const response = await fetch('/api/v1/doctors', {
+        const response = await fetch(buildApiUrl('/doctors'), {
           headers,
           signal: controller.signal,
         });
 
+        if (response.status === 401) {
+          logout();
+          navigate('/', { replace: true });
+          return;
+        }
+
         const contentType = response.headers.get('content-type') || '';
         if (!response.ok || !contentType.includes('application/json')) {
           throw new Error(
-            'Unable to load doctors from GET /api/v1/doctors (backend API not connected yet).'
+            'Unable to load doctors from GET /api/v1/doctors. Please try again.'
           );
         }
 
@@ -64,14 +76,16 @@ function BookAppointmentPage() {
           setDoctorsError(err.message || 'Failed to load doctors.');
         }
       } finally {
-        setLoadingDoctors(false);
+        if (!controller.signal.aborted) {
+          setLoadingDoctors(false);
+        }
       }
     }
 
     fetchDoctors();
 
     return () => controller.abort();
-  }, [token]);
+  }, [token, logout, navigate]);
 
   // Derived directly during render instead of storing in separate state.
   const selectedDoctor = doctors.find(
@@ -84,18 +98,76 @@ function BookAppointmentPage() {
       : Number(selectedDoctor.consultationFee)
     : null;
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
 
-    if (!doctorId || !date || !timeSlot || !visitType) {
-      setSubmitMessage('Please complete all appointment fields.');
+    if (submitting) {
       return;
     }
 
-    // Appointment POST submission will be implemented in Task 2.
-    setSubmitMessage(
-      'Form validated. Appointment submission will be connected in Task 2.'
-    );
+    setSubmitError('');
+    setBookedAppointmentNo('');
+
+    if (!doctorId || !date || !timeSlot || !visitType) {
+      setSubmitError('Please complete all appointment fields.');
+      return;
+    }
+
+    setSubmitting(true);
+
+    try {
+      const response = await fetch(buildApiUrl('/appointments'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          doctorId,
+          date,
+          timeSlot,
+          visitType,
+        }),
+      });
+
+      if (response.status === 401) {
+        logout();
+        navigate('/', { replace: true });
+        return;
+      }
+
+      const contentType = response.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? await response.json()
+        : null;
+
+      if (!response.ok) {
+        const fallbackError =
+          response.status === 409
+            ? 'This time slot is already booked. Please choose another slot.'
+            : 'Unable to book appointment. Please try again.';
+        throw new Error(data?.message || fallbackError);
+      }
+
+      const appointmentNo =
+        data?.appointmentNo ??
+        data?.appointment?.appointmentNo ??
+        data?.data?.appointmentNo;
+
+      if (!appointmentNo) {
+        throw new Error('Booking succeeded, but no appointment number was returned.');
+      }
+
+      setBookedAppointmentNo(String(appointmentNo));
+      setDoctorId('');
+      setDate('');
+      setTimeSlot(ALLOWED_TIME_SLOTS[0]);
+      setVisitType('in-person');
+    } catch (err) {
+      setSubmitError(err.message || 'Unable to book appointment. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -115,7 +187,9 @@ function BookAppointmentPage() {
       </header>
 
       {loadingDoctors && (
-        <p className="info-message">Loading doctors...</p>
+        <p className="info-message" role="status">
+          Loading doctors...
+        </p>
       )}
       {doctorsError && (
         <p className="error-message" role="alert">
@@ -131,6 +205,7 @@ function BookAppointmentPage() {
               id="doctor-select"
               value={doctorId}
               onChange={(e) => setDoctorId(e.target.value)}
+              disabled={loadingDoctors || submitting}
               required
             >
               <option value="">-- Select a doctor --</option>
@@ -138,7 +213,9 @@ function BookAppointmentPage() {
                 const id = doctor._id ?? doctor.id;
                 return (
                   <option key={id} value={id}>
-                    {doctor.name} (₹{doctor.consultationFee})
+                    {doctor.name}
+                    {doctor.specialization ? ` — ${doctor.specialization}` : ''} (₹
+                    {doctor.consultationFee})
                   </option>
                 );
               })}
@@ -152,6 +229,7 @@ function BookAppointmentPage() {
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
+              disabled={submitting}
               required
             />
           </div>
@@ -162,6 +240,7 @@ function BookAppointmentPage() {
               id="time-slot-select"
               value={timeSlot}
               onChange={(e) => setTimeSlot(e.target.value)}
+              disabled={submitting}
               required
             >
               {ALLOWED_TIME_SLOTS.map((slot) => (
@@ -178,6 +257,7 @@ function BookAppointmentPage() {
               id="visit-type-select"
               value={visitType}
               onChange={(e) => setVisitType(e.target.value)}
+              disabled={submitting}
               required
             >
               <option value="in-person">in-person</option>
@@ -190,15 +270,31 @@ function BookAppointmentPage() {
           <strong>Payable fee: ₹{payableFee !== null ? payableFee : '____'}</strong>
           <span className="fee-hint">
             {visitType === 'video'
-              ? 'Video consultation includes 20% fee reduction'
-              : 'Standard in-person clinic consultation fee'}
+              ? 'Estimated fee (20% video reduction; server confirms final fee)'
+              : 'Estimated in-person fee (server confirms final fee)'}
           </span>
         </div>
 
-        {submitMessage && <p className="info-message">{submitMessage}</p>}
+        {submitError && (
+          <p className="error-message" role="alert">
+            {submitError}
+          </p>
+        )}
 
-        <button type="submit" className="btn-primary">
-          Confirm Booking ↗
+        {bookedAppointmentNo && (
+          <div className="success-message" role="status">
+            <p>
+              <strong>Appointment booked!</strong> Your appointment number is{' '}
+              <strong>#{bookedAppointmentNo}</strong>.
+            </p>
+            <Link to="/my-appointments" className="success-link">
+              View in My Appointments ↗
+            </Link>
+          </div>
+        )}
+
+        <button type="submit" disabled={submitting} className="btn-primary">
+          {submitting ? 'Booking appointment...' : 'Confirm Booking ↗'}
         </button>
       </form>
     </section>
